@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Leitor CBZ</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#222220">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#f4f3ef;--fg:#1f1f1c;--bar:#ffffff;--bd:#d8d6cf;--ac:#2b59c3;--stage:#2a2a28;--muted:#6c6a63}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--fg:#eceae4;--bar:#222220;--bd:#383835;--ac:#7aa2ff;--stage:#0e0e0d;--muted:#9a978e}}
+:root[data-theme="dark"]{--bg:#161615;--fg:#eceae4;--bar:#222220;--bd:#383835;--ac:#7aa2ff;--stage:#0e0e0d;--muted:#9a978e}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--bar);border-bottom:1px solid var(--bd)}
+.bar .sp{flex:1}
+button,.btn{font:inherit;color:var(--fg);background:transparent;border:1px solid var(--bd);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover,.btn:hover{border-color:var(--ac)}
+button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.btn.primary{background:var(--ac);border-color:var(--ac);color:#fff}
+#count{min-width:84px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums}
+#stage{flex:1;min-height:0;overflow:auto;background:var(--stage);display:flex;justify-content:center;align-items:flex-start;position:relative}
+#stage.fit-h{align-items:center}
+#stage.fit-h img{max-width:100%;max-height:100%;object-fit:contain}
+#stage.fit-w img{width:100%;height:auto}
+img{display:block;user-select:none;-webkit-user-drag:none}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:#cfcdc6}
+#msg[hidden]{display:none}
+#slider{width:100%;margin:0;accent-color:var(--ac)}
+.foot{padding:6px 12px;background:var(--bar);border-top:1px solid var(--bd)}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<div class="bar">
+  <label class="btn primary" for="file">Abrir .cbz</label>
+  <input id="file" type="file" accept=".cbz,.zip,application/vnd.comicbook+zip,application/zip">
+  <button id="prev" title="Página anterior">‹</button>
+  <span id="count">–</span>
+  <button id="next" title="Página seguinte">›</button>
+  <span class="sp"></span>
+  <button id="fit" title="Ajustar à largura ou à altura">Ajustar: altura</button>
+  <button id="rtl" title="Leitura da direita para a esquerda (manga)">Manga →←</button>
+  <button id="fs" title="Ecrã inteiro (F)">⛶</button>
+</div>
+<div id="stage" class="fit-h">
+  <img id="page" alt="" hidden>
+  <div id="msg">Abre um ficheiro .cbz ou arrasta-o para aqui.<br>Setas ← → para navegar, F para ecrã inteiro.</div>
+</div>
+<div class="foot"><input id="slider" type="range" min="1" max="1" value="1" disabled></div>
+
+<script src="jszip.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const stage = $('stage'), img = $('page'), msg = $('msg'), slider = $('slider'), count = $('count');
+const MIME = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',avif:'image/avif',bmp:'image/bmp'};
+let zip = null, names = [], cur = 0, key = '', rtl = false, fitH = true, tok = 0;
+const urls = new Map(); // índice -> Promise<url>
+
+function store(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+function load(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function say(t){ msg.hidden = false; msg.textContent = t; img.hidden = true; }
+
+async function openFile(file){
+  if(!file) return;
+  if(typeof JSZip === 'undefined'){ say('Não foi possível carregar a biblioteca JSZip.'); return; }
+  say('A abrir…');
+  try{ zip = await JSZip.loadAsync(file); }
+  catch(e){ say('Este ficheiro não é um CBZ/ZIP válido (os .cbr, em RAR, não são suportados).'); return; }
+  // um CBZ é um ZIP de imagens: filtra só as imagens e ordena “naturalmente” (2 antes de 10)
+  names = Object.keys(zip.files)
+    .filter(n => !zip.files[n].dir && !n.startsWith('__MACOSX') && !/(^|\/)\./.test(n) && /\.(jpe?g|png|webp|gif|avif|bmp)$/i.test(n))
+    .sort((a,b) => a.localeCompare(b, undefined, {numeric:true, sensitivity:'base'}));
+  if(!names.length){ say('Não encontrei imagens dentro do ficheiro.'); return; }
+  urls.forEach(p => p.then(URL.revokeObjectURL)); urls.clear();
+  key = 'cbz:' + file.name + ':' + file.size;
+  slider.max = names.length; slider.disabled = false;
+  show(parseInt(load(key), 10) || 0);
+}
+
+function getUrl(i){
+  if(!urls.has(i)){
+    const n = names[i];
+    urls.set(i, zip.files[n].async('arraybuffer').then(buf => {
+      const ext = n.split('.').pop().toLowerCase();
+      return URL.createObjectURL(new Blob([buf], {type: MIME[ext] || 'image/jpeg'}));
+    }));
+  }
+  return urls.get(i);
+}
+
+async function show(i){
+  if(!names.length) return;
+  i = Math.max(0, Math.min(names.length - 1, i));
+  cur = i; const t = ++tok;
+  const u = await getUrl(i);
+  if(t !== tok) return;
+  img.src = u; img.hidden = false; msg.hidden = true;
+  stage.scrollTop = 0;
+  count.textContent = (i + 1) + ' / ' + names.length;
+  slider.value = i + 1; store(key, i);
+  // pré-carrega vizinhas e liberta memória das restantes
+  [i + 1, i + 2, i - 1].forEach(j => { if(j >= 0 && j < names.length) getUrl(j); });
+  for(const [j, p] of urls){ if(j < i - 2 || j > i + 3){ p.then(URL.revokeObjectURL); urls.delete(j); } }
+}
+
+const next = () => show(cur + 1), prev = () => show(cur - 1);
+const fwd = () => rtl ? prev() : next(), back = () => rtl ? next() : prev();
+
+$('file').onchange = e => openFile(e.target.files[0]);
+$('next').onclick = fwd; $('prev').onclick = back;
+slider.oninput = () => show(parseInt(slider.value, 10) - 1);
+
+$('fit').onclick = () => {
+  fitH = !fitH;
+  stage.className = fitH ? 'fit-h' : 'fit-w';
+  $('fit').textContent = 'Ajustar: ' + (fitH ? 'altura' : 'largura');
+  stage.scrollTop = 0;
+};
+$('rtl').onclick = () => { rtl = !rtl; $('rtl').classList.toggle('on', rtl); };
+$('fs').onclick = toggleFs;
+function toggleFs(){
+  try{ document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }catch(e){}
+}
+
+// clicar no terço esquerdo/direito da página muda de página
+stage.addEventListener('click', e => {
+  if(img.hidden) return;
+  const r = stage.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+  if(x < 0.33) back(); else if(x > 0.67) fwd();
+});
+
+document.addEventListener('keydown', e => {
+  switch(e.key){
+    case 'ArrowRight': fwd(); break;
+    case 'ArrowLeft': back(); break;
+    case 'PageDown': case ' ': e.preventDefault(); fwd(); break;
+    case 'PageUp': case 'Backspace': back(); break;
+    case 'Home': show(0); break;
+    case 'End': show(names.length - 1); break;
+    case 'f': case 'F': toggleFs(); break;
+  }
+});
+
+// arrastar e largar
+['dragover','drop'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+document.addEventListener('drop', e => openFile(e.dataTransfer.files[0]));
+
+// abrir .cbz diretamente a partir do Windows (duplo clique) quando a app está instalada
+if('launchQueue' in window){
+  launchQueue.setConsumer(async p => {
+    if(p.files && p.files.length){ openFile(await p.files[0].getFile()); }
+  });
+}
+// modo offline
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(() => {}); }
+</script>
+</body>
+</html>

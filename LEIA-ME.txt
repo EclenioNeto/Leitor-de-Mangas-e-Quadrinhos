@@ -1,0 +1,18 @@
+LEITOR CBZ - app instalável (PWA) para Windows e Android
+
+1) PUBLICAR (necessário uma vez; as PWA exigem HTTPS)
+   Opção mais fácil: Netlify Drop (app.netlify.com/drop) - arrasta esta pasta.
+   Alternativa: GitHub Pages ou Cloudflare Pages.
+   Para testar no PC sem publicar: na pasta, correr  python -m http.server 8000
+   e abrir http://localhost:8000
+
+2) INSTALAR NO WINDOWS (Edge ou Chrome)
+   Abrir o endereço > ícone "Instalar app" na barra de endereço.
+   Depois de instalada, clica com o botão direito num .cbz > Abrir com > Leitor CBZ.
+
+3) INSTALAR NO ANDROID (Chrome)
+   Abrir o endereço > menu ⋮ > "Instalar app" (ou "Adicionar ao ecrã principal").
+
+4) APK / EXE "a sério" (opcional)
+   Em pwabuilder.com, colar o endereço publicado: gera pacote Android (APK/AAB)
+   e pacote Windows (MSIX).

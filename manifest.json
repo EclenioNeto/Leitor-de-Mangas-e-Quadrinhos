@@ -1,0 +1,19 @@
+{
+  "name": "Leitor CBZ",
+  "short_name": "Leitor CBZ",
+  "description": "Leitor de bandas desenhadas e manga em formato CBZ.",
+  "lang": "pt",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#161615",
+  "theme_color": "#222220",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "file_handlers": [
+    {"action": "./index.html", "accept": {"application/vnd.comicbook+zip": [".cbz"], "application/zip": [".cbz"]}}
+  ]
+}
